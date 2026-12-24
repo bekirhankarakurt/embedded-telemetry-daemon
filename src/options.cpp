@@ -14,6 +14,10 @@ namespace {
 
 constexpr std::size_t kMaxLogKb = std::size_t{4} * 1024 * 1024;
 constexpr unsigned kMaxLogBackups = 100;
+// Keep periods and deadlines far inside the 64-bit nanosecond range of std::chrono.
+constexpr double kMinRateHz = 1e-6;
+constexpr double kMaxRateHz = 1000.0;
+constexpr double kMaxDurationS = 1e9;
 
 template <typename T>
 [[nodiscard]] bool parse_int(std::string_view s, T& out) noexcept {
@@ -76,8 +80,8 @@ std::optional<std::string> set_option(Options& opts, std::string_view name, cons
         }
         *flag = value == "true";
     } else if (name == "rate-hz") {
-        if (!parse_double(value, opts.rate_hz) || !(opts.rate_hz > 0.0) || opts.rate_hz > 1000.0) {
-            return label + " must be a number in (0, 1000]";
+        if (!parse_double(value, opts.rate_hz) || opts.rate_hz < kMinRateHz || opts.rate_hz > kMaxRateHz) {
+            return label + " must be a number in 0.000001..1000";
         }
     } else if (name == "dest") {
         // Broadcast is assumed here: whether it is enabled is only known once all options are read.
@@ -114,8 +118,9 @@ std::optional<std::string> set_option(Options& opts, std::string_view name, cons
             return label + " must be an integer in 0..100";
         }
     } else if (name == "duration") {
-        if (!parse_double(value, opts.duration_s) || opts.duration_s < 0.0) {
-            return label + " must be a non-negative number of seconds";
+        if (!parse_double(value, opts.duration_s) || opts.duration_s < 0.0 ||
+            opts.duration_s > kMaxDurationS) {
+            return label + " must be a number of seconds in 0..1000000000";
         }
     } else {
         return "unknown option '" + label + "'";

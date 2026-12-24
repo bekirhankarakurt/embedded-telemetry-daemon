@@ -111,7 +111,7 @@ sudo xargs rm -v < build/install_manifest.txt
 
 | Option                | Default           | Description                                                     |
 |-----------------------|-------------------|-----------------------------------------------------------------|
-| `--rate-hz <hz>`      | `1`               | Sampling rate, `0 < hz <= 1000`                                 |
+| `--rate-hz <hz>`      | `1`               | Sampling rate, `0.000001`–`1000`                                |
 | `--dest <ipv4>`       | `127.0.0.1`       | UDP destination (dotted quad)                                   |
 | `--port <port>`       | `5000`            | UDP destination port, 1–65535                                   |
 | `--broadcast`         | off               | Enable `SO_BROADCAST`; `--dest` defaults to `255.255.255.255`   |
@@ -121,7 +121,7 @@ sudo xargs rm -v < build/install_manifest.txt
 | `--log-backups <n>`   | `3`               | Rotated files kept (`path.1` … `path.N`); `0` truncates in place |
 | `--no-log`            | –                 | Disable file logging                                            |
 | `--no-udp`            | –                 | Disable the UDP downlink                                        |
-| `--duration <s>`      | `0`               | Stop after *s* seconds; `0` runs until SIGINT/SIGTERM           |
+| `--duration <s>`      | `0`               | Stop after *s* seconds, max `1e9`; `0` runs until SIGINT/SIGTERM|
 | `--verbose`           | –                 | One status line per second on stderr                            |
 | `--help`, `--version` | –                 |                                                                 |
 
