@@ -45,6 +45,7 @@ endif()
 # ---- Core library shared by daemon, listener and tests ----------------------
 add_library(etd_core STATIC
     src/options.cpp
+    src/config_file.cpp
     src/telemetry_data.cpp
     src/collector.cpp
     src/udp_sender.cpp
@@ -62,15 +63,18 @@ target_link_libraries(telemetry_listener PRIVATE etd_core)
 # ---- Tests ------------------------------------------------------------------
 if(ETD_BUILD_TESTS)
     enable_testing()
-    foreach(t options parsers wire_format bounded_queue rolling_logger udp_sender collector)
+    foreach(t options config_file parsers wire_format bounded_queue rolling_logger udp_sender collector)
         add_executable(test_${t} tests/test_${t}.cpp)
         target_link_libraries(test_${t} PRIVATE etd_core)
         add_test(NAME ${t} COMMAND test_${t})
         set_tests_properties(${t} PROPERTIES TIMEOUT 30)
     endforeach()
+    target_compile_definitions(test_config_file PRIVATE
+        ETD_EXAMPLE_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/config/embedded-telemetry-daemon.conf")
     target_compile_definitions(test_parsers PRIVATE ETD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 endif()
 
 # ---- Install ----------------------------------------------------------------
 install(TARGETS embedded-telemetry-daemon telemetry_listener RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES systemd/embedded-telemetry-daemon.service DESTINATION lib/systemd/system)
+install(FILES config/embedded-telemetry-daemon.conf DESTINATION ${CMAKE_INSTALL_DOCDIR})

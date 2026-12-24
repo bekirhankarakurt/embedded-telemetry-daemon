@@ -3,6 +3,7 @@
  * @brief embedded-telemetry-daemon entry point: CLI parsing, wiring and graceful shutdown.
  */
 #include "collector.hpp"
+#include "config_file.hpp"
 #include "options.hpp"
 #include "rolling_logger.hpp"
 #include "telemetry_data.hpp"
@@ -26,13 +27,15 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace {
 
 /// Process exit codes (values follow BSD sysexits.h conventions).
 enum class ExitCode : std::uint8_t {
     Ok = 0,         ///< Normal termination, including SIGINT/SIGTERM shutdown.
-    Usage = 64,     ///< Invalid command line (EX_USAGE).
+    Usage = 64,     ///< Invalid command line or configuration file (EX_USAGE).
     Software = 70,  ///< Unexpected internal error (EX_SOFTWARE).
     OsError = 71,   ///< Socket/pipe/thread creation failed (EX_OSERR).
 };
@@ -97,6 +100,7 @@ void print_usage(std::FILE* out) {
                  "and streams them over UDP to a ground station.\n"
                  "\n"
                  "Options:\n"
+                 "  --config <path>      read 'key = value' settings from a file; other options override it\n"
                  "  --rate-hz <hz>       sampling rate, 0.000001..1000          (default 1)\n"
                  "  --dest <ipv4>        UDP destination address                (default 127.0.0.1)\n"
                  "  --port <port>        UDP destination port, 1..65535         (default 5000)\n"
@@ -112,7 +116,9 @@ void print_usage(std::FILE* out) {
                  "  --help               show this help and exit\n"
                  "  --version            show version and exit\n"
                  "\n"
-                 "Exit codes: 0 ok, 64 usage error, 70 internal error, 71 OS resource error.\n");
+                 "Switches also accept =true or =false, e.g. --no-log=false to override the file.\n"
+                 "\n"
+                 "Exit codes: 0 ok, 64 usage or configuration error, 70 internal error, 71 OS resource error.\n");
 }
 
 /// Result of parsing: options, or an exit code for --help/--version/errors.
@@ -128,6 +134,8 @@ struct ParseOutcome {
 
 [[nodiscard]] ParseOutcome parse_args(int argc, char** argv) {
     etd::Options o;
+    std::optional<std::string> config_path;
+    std::vector<std::pair<std::string, std::string>> given;  // command-line options, re-applied on top of the file
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         std::optional<std::string> inline_value;
@@ -154,25 +162,41 @@ struct ParseOutcome {
                         static_cast<unsigned>(etd::wire::kVersion));
             return {std::nullopt, ExitCode::Ok};
         }
+        if (arg == "--config") {
+            config_path = value();
+            if (!config_path) {
+                return usage_error(arg + " requires a value");
+            }
+            continue;
+        }
         const std::string name = arg.rfind("--", 0) == 0 ? arg.substr(2) : std::string();
         const etd::OptionKind kind = etd::option_kind(name);
         if (kind == etd::OptionKind::Unknown) {
             return usage_error("unknown option '" + arg + "'");
         }
-        if (kind == etd::OptionKind::Flag && inline_value) {
-            return usage_error(arg + " does not take a value");
-        }
-        const auto v = kind == etd::OptionKind::Flag ? std::optional<std::string>("true") : value();
+        const auto v = kind == etd::OptionKind::Flag ? std::optional(inline_value.value_or("true")) : value();
         if (!v) {
             return usage_error(arg + " requires a value");
         }
         if (const auto err = etd::set_option(o, name, *v, arg)) {
             return usage_error(*err);
         }
+        given.emplace_back(name, *v);
     }
 
+    if (config_path) {
+        o = etd::Options{};
+        if (const auto err = etd::load_config_file(*config_path, o)) {
+            return usage_error(*err);
+        }
+        for (const auto& [name, v] : given) {
+            if (const auto err = etd::set_option(o, name, v, "--" + name)) {
+                return usage_error(*err);
+            }
+        }
+    }
     if (const auto err = etd::finalize_options(o)) {
-        return usage_error(*err);
+        return usage_error(config_path ? *err + " (settings from '" + *config_path + "' and the command line)" : *err);
     }
     return {o, ExitCode::Ok};
 }

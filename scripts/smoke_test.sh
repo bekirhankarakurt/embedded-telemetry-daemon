@@ -46,4 +46,22 @@ set +e
 "$build_dir/embedded-telemetry-daemon" --version > /dev/null;              test $? -eq 0 || exit 1
 "$build_dir/embedded-telemetry-daemon" --format=json --port=$((port + 1)) --no-log --rate-hz=20 --duration=0.5 \
     2> /dev/null;                                                          test $? -eq 0 || exit 1
+
+# Configuration file: values are used, the command line overrides them, errors name the line.
+printf '# smoke\nport = %s\nformat = json\nno-log = true\nlog-file = c.jsonl\nduration = 0.5\nverbose = true\n' \
+    "$port" > etd.conf
+"$build_dir/embedded-telemetry-daemon" --config etd.conf 2> config.log;    test $? -eq 0 || exit 1
+grep -q "1 Hz, udp=127.0.0.1:$port (json), log=off" config.log || exit 1
+"$build_dir/embedded-telemetry-daemon" --rate-hz 20 --no-log=false --config=etd.conf --format binary \
+    2> config.log;                                                         test $? -eq 0 || exit 1
+grep -q "20 Hz, udp=127.0.0.1:$port (binary), log=c.jsonl" config.log || exit 1
+test -s c.jsonl || exit 1
+"$build_dir/embedded-telemetry-daemon" --config etd.conf --no-udp 2> config.log; test $? -eq 64 || exit 1
+grep -q "leave nothing to do (settings from 'etd.conf'" config.log || exit 1
+echo 'port = 1' >> etd.conf
+"$build_dir/embedded-telemetry-daemon" --config etd.conf 2> config.log;    test $? -eq 64 || exit 1
+grep -q "etd.conf:8: duplicate key 'port' (first set on line 2)" config.log || exit 1
+"$build_dir/embedded-telemetry-daemon" --config missing.conf 2> /dev/null; test $? -eq 64 || exit 1
+"$build_dir/embedded-telemetry-daemon" --config 2> /dev/null;              test $? -eq 64 || exit 1
+"$build_dir/embedded-telemetry-daemon" --verbose=1 2> /dev/null;           test $? -eq 64 || exit 1
 echo "smoke test passed"
