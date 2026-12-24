@@ -37,6 +37,8 @@ jobs:
           strip -o "dist/${name}/bin/embedded-telemetry-daemon" build/embedded-telemetry-daemon
           strip -o "dist/${name}/bin/telemetry_listener" build/telemetry_listener
           cp systemd/embedded-telemetry-daemon.service README.md LICENSE CHANGELOG.md "dist/${name}/"
+          cp config/embedded-telemetry-daemon.conf \
+              systemd/embedded-telemetry-daemon.service.d/config-file.conf "dist/${name}/"
           tar -C dist -czf "${name}.tar.gz" "${name}"
           ls -l "${name}.tar.gz"
 

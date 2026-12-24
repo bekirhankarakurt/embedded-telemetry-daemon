@@ -52,6 +52,21 @@ jobs:
       - name: Smoke test (daemon -> listener over loopback)
         run: scripts/smoke_test.sh build
 
+  systemd:
+    name: systemd unit with configuration file
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and install
+        run: |
+          cmake -S . -B build -DETD_WERROR=ON -DETD_BUILD_TESTS=OFF
+          cmake --build build -j"$(nproc)"
+          sudo cmake --install build --prefix /usr/local
+
+      - name: Run the service
+        run: scripts/systemd_test.sh
+
   static-analysis:
     name: static analysis (cppcheck, clang-tidy)
     runs-on: ubuntu-24.04
