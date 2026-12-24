@@ -41,8 +41,8 @@ void test_valid_values() {
 }
 
 void test_invalid_values() {
-    for (const char* v : {"", "0", "-1", "1000.1", "nan", "inf", "1e999", "5x"}) {
-        CHECK(error_of("rate-hz", v).rfind("--rate-hz must be a number in", 0) == 0);
+    for (const char* v : {"", "0", "-1", "0.0000009", "1e-300", "1000.1", "nan", "inf", "1e999", "5x"}) {
+        CHECK(error_of("rate-hz", v) == "--rate-hz must be a number in 0.000001..1000");
     }
     for (const char* v : {"", "0", "-1", "+1", "65536", "99999999999999999999999", "80.5", " 80"}) {
         CHECK(error_of("port", v) == "--port must be an integer in 1..65535");
@@ -53,8 +53,8 @@ void test_invalid_values() {
     for (const char* v : {"", "-1", "101", "4294967296"}) {
         CHECK(error_of("log-backups", v) == "--log-backups must be an integer in 0..100");
     }
-    for (const char* v : {"", "-0.1", "nan", "inf", "1s"}) {
-        CHECK(error_of("duration", v).rfind("--duration must be", 0) == 0);
+    for (const char* v : {"", "-0.1", "1000000001", "1e300", "nan", "inf", "1s"}) {
+        CHECK(error_of("duration", v) == "--duration must be a number of seconds in 0..1000000000");
     }
     for (const char* v : {"", "localhost", "1.2.3", "0.0.0.0", "::1"}) {
         CHECK(error_of("dest", v).rfind("--dest: ", 0) == 0);
