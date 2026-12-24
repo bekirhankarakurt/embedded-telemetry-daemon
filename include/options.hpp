@@ -44,7 +44,9 @@ enum class OptionKind : std::uint8_t {
 
 /**
  * Validate @p value and store it in @p opts.
+ * @param opts  options to update
  * @param name  option name without leading dashes
+ * @param value textual value to parse
  * @param label how the option is called in error messages (e.g. "--port")
  * @return an error message, or std::nullopt on success. @p opts is unspecified after an error.
  */

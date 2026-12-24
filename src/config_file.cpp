@@ -24,6 +24,35 @@ namespace {
     return (c >= '\0' && c < ' ' && c != '\t') || c == '\x7f';
 }
 
+/// Apply one trimmed line. @p first_seen maps each key to the line that set it. Returns an error message, if any.
+[[nodiscard]] std::optional<std::string> parse_line(std::string_view line, std::size_t line_no,
+                                                    std::map<std::string, std::size_t>& first_seen, Options& opts) {
+    // Also keeps binary data out of paths and error messages.
+    if (std::any_of(line.begin(), line.end(), is_control)) {
+        return "control characters are not allowed";
+    }
+    if (line.empty() || line.front() == '#') {
+        return std::nullopt;
+    }
+    const auto eq = line.find('=');
+    if (eq == std::string_view::npos) {
+        return "expected 'key = value'";
+    }
+    const std::string key(trim(line.substr(0, eq)));
+    const std::string value(trim(line.substr(eq + 1)));
+    if (option_kind(key) == OptionKind::Unknown) {
+        return "unknown key '" + key + "'";
+    }
+    if (const auto [it, inserted] = first_seen.emplace(key, line_no); !inserted) {
+        return "duplicate key '" + key + "' (first set on line " + std::to_string(it->second) + ")";
+    }
+    return set_option(opts, key, value, key);
+}
+
+[[nodiscard]] std::string at_line(const std::string& file, std::size_t line_no, const std::string& msg) {
+    return file + ":" + std::to_string(line_no) + ": " + msg;
+}
+
 }  // namespace
 
 std::optional<std::string> parse_config(std::string_view text, const std::string& file, Options& opts) {
@@ -35,29 +64,8 @@ std::optional<std::string> parse_config(std::string_view text, const std::string
         const std::string_view line = trim(text.substr(0, eol));
         text.remove_prefix(eol == std::string_view::npos ? text.size() : eol + 1);
         ++line_no;
-        const std::string where = file + ":" + std::to_string(line_no) + ": ";
-
-        // Also keeps binary data out of paths and error messages.
-        if (std::any_of(line.begin(), line.end(), is_control)) {
-            return where + "control characters are not allowed";
-        }
-        if (line.empty() || line.front() == '#') {
-            continue;
-        }
-        const auto eq = line.find('=');
-        if (eq == std::string_view::npos) {
-            return where + "expected 'key = value'";
-        }
-        const std::string key(trim(line.substr(0, eq)));
-        const std::string value(trim(line.substr(eq + 1)));
-        if (option_kind(key) == OptionKind::Unknown) {
-            return where + "unknown key '" + key + "'";
-        }
-        if (const auto [it, inserted] = first_seen.emplace(key, line_no); !inserted) {
-            return where + "duplicate key '" + key + "' (first set on line " + std::to_string(it->second) + ")";
-        }
-        if (const auto err = set_option(parsed, key, value, key)) {
-            return where + *err;
+        if (const auto err = parse_line(line, line_no, first_seen, parsed)) {
+            return at_line(file, line_no, *err);
         }
     }
     opts = parsed;
