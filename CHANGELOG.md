@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `--config <path>`: strict `key = value` configuration file using the same keys and checks as the
+  command-line options, which override it. Errors name the file and line.
+- Switches accept `=true` and `=false`, so the command line can turn off a switch set in the file.
+- Commented example configuration and a systemd drop-in that makes the service use
+  `/etc/embedded-telemetry-daemon.conf`.
+
+### Changed
+- `--dest` is validated even when `--no-udp` is given.
+
+### Fixed
+- `--rate-hz` below `0.000001` and `--duration` above `1e9` are rejected; extreme values overflowed the
+  conversion to nanoseconds.
+
 ## [1.0.0] - 2026-11-04
 
 ### Added

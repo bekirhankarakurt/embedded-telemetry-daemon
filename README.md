@@ -101,7 +101,8 @@ sudo cmake --install build --prefix /usr/local
 ```
 
 This installs `bin/embedded-telemetry-daemon`, `bin/telemetry_listener` and
-`lib/systemd/system/embedded-telemetry-daemon.service`. To uninstall, remove the recorded files:
+`lib/systemd/system/embedded-telemetry-daemon.service`, plus the example configuration file and the systemd
+drop-in in `share/doc/embedded-telemetry-daemon/`. To uninstall, remove the recorded files:
 
 ```bash
 sudo xargs rm -v < build/install_manifest.txt
@@ -111,6 +112,7 @@ sudo xargs rm -v < build/install_manifest.txt
 
 | Option                | Default           | Description                                                     |
 |-----------------------|-------------------|-----------------------------------------------------------------|
+| `--config <path>`     | –                 | Read settings from a [configuration file](#configuration-file)  |
 | `--rate-hz <hz>`      | `1`               | Sampling rate, `0.000001`–`1000`                                |
 | `--dest <ipv4>`       | `127.0.0.1`       | UDP destination (dotted quad)                                   |
 | `--port <port>`       | `5000`            | UDP destination port, 1–65535                                   |
@@ -125,10 +127,36 @@ sudo xargs rm -v < build/install_manifest.txt
 | `--verbose`           | –                 | One status line per second on stderr                            |
 | `--help`, `--version` | –                 |                                                                 |
 
-Both `--opt value` and `--opt=value` are accepted. Listener options: `--port`, `--bind <ipv4>`, `--quiet`.
+Both `--opt value` and `--opt=value` are accepted. Switches also take `=true` or `=false`, for example
+`--no-log=false`. Listener options: `--port`, `--bind <ipv4>`, `--quiet`.
 
 **Exit codes** (`sysexits.h` conventions): `0` success, including a signal-triggered shutdown;
-`64` invalid command line; `70` internal error; `71` OS resource error (socket, pipe, bind).
+`64` invalid command line or configuration file; `70` internal error; `71` OS resource error (socket, pipe, bind).
+
+### Configuration file
+
+`--config <path>` reads a file with one `key = value` per line. The keys are the options above without the
+leading dashes; switches take `true` or `false`:
+
+```ini
+# Lines starting with '#' are comments.
+dest = 192.168.1.50
+rate-hz = 5
+log-file = /var/log/embedded-telemetry/telemetry.jsonl
+verbose = true
+```
+
+- Options on the command line override the file, wherever `--config` appears. If `--config` is repeated,
+  the last one counts.
+- Values go through the same checks as command-line options. Unknown keys, duplicate keys, malformed lines
+  and invalid values stop the daemon with exit code 64 and a message such as
+  `error: etd.conf:3: port must be an integer in 1..65535`.
+- Values are not quoted and run to the end of the line, so a `#` after a value is part of the value.
+- Relative paths are relative to the working directory. The file is read once at start-up and may be at
+  most 64 KiB.
+
+[`config/embedded-telemetry-daemon.conf`](config/embedded-telemetry-daemon.conf) is a commented example with
+every key.
 
 ### Recipes
 
@@ -164,7 +192,22 @@ journalctl -u embedded-telemetry-daemon -f
 
 The unit runs as a `DynamicUser` in a strict sandbox (`ProtectSystem=strict`, no capabilities,
 `AF_INET`/`AF_UNIX` only) and logs to `/var/log/embedded-telemetry/`. It stops gracefully on SIGTERM
-and is not restarted after a configuration error (exit 64). Edit `ExecStart` to change the destination.
+and is not restarted after a configuration error (exit 64).
+
+To change the settings, switch the service to a configuration file with the supplied drop-in. It replaces
+only `ExecStart`, so the sandbox stays the same:
+
+```bash
+doc=/usr/local/share/doc/embedded-telemetry-daemon
+sudo install -m 644 $doc/embedded-telemetry-daemon.conf /etc/embedded-telemetry-daemon.conf
+sudo install -D -m 644 $doc/config-file.conf \
+    /etc/systemd/system/embedded-telemetry-daemon.service.d/config-file.conf
+sudo systemctl daemon-reload
+sudo systemctl restart embedded-telemetry-daemon
+```
+
+Edit `/etc/embedded-telemetry-daemon.conf` and restart the service to apply changes. Keep the file
+world-readable (the service runs as a dynamic user) and `log-file` below `/var/log/embedded-telemetry/`.
 
 **4. Live check with standard tools.** Read the JSON stream with netcat:
 
@@ -269,6 +312,8 @@ Receivers must reject packets whose magic, version, type, length or CRC does not
 
 | Test             | Covers                                                                                             |
 |------------------|----------------------------------------------------------------------------------------------------|
+| `options`        | Limits and malformed values of every option, option combinations                                   |
+| `config_file`    | All keys, comments, CRLF, error messages with line numbers, unreadable and oversized files, the example file |
 | `parsers`        | `/proc/stat`, `/proc/meminfo` (incl. pre-3.14 fallback), `/proc/net/dev` fixtures, CPU %, counter reset |
 | `wire_format`    | CRC-32 reference vectors, binary round-trip, header byte order, all rejection paths, bit-flip detection, JSON |
 | `bounded_queue`  | FIFO order, drop-oldest accounting, close/drain, concurrent producer/consumer                      |
@@ -290,12 +335,13 @@ ctest --test-dir build-tsan --output-on-failure
 
 CI runs {GCC, Clang} × {Release, ASan+UBSan, TSan} with `-Werror`. Each job runs the unit tests plus
 `scripts/smoke_test.sh`: the daemon sends 3 s at 50 Hz to the listener, and the script checks for zero
-loss, log-line count equal to packets received, correct rotation and the exit codes.
+loss, log-line count equal to packets received, correct rotation, configuration-file precedence and the exit codes.
 
 Further CI jobs:
 
 | Job | What it does |
 |-----|--------------|
+| systemd | installs the unit, the drop-in and the example configuration, runs the service (`scripts/systemd_test.sh`) |
 | static analysis | `cppcheck` and `clang-tidy` (configured by the committed [`.clang-tidy`](.clang-tidy)); both must pass |
 | coverage | `--coverage` build, unit tests + smoke test, `gcovr` report (≥ 75 % lines enforced); badge and HTML published to GitHub Pages |
 | docs | Doxygen API docs (`Doxyfile`, warnings are errors), published to GitHub Pages |
@@ -329,6 +375,8 @@ clang-tidy -p build-tidy --quiet src/*.cpp tools/*.cpp
 ```text
 .
 ├── include/
+│   ├── options.hpp          # daemon options and their validation
+│   ├── config_file.hpp      # key = value configuration file reader
 │   ├── telemetry_data.hpp    # sample model, wire constants, CRC-32, JSON/binary codec API
 │   ├── collector.hpp         # /proc parsers + sampling thread
 │   ├── udp_sender.hpp        # RAII non-blocking UDP socket
@@ -340,8 +388,11 @@ clang-tidy -p build-tidy --quiet src/*.cpp tools/*.cpp
 ├── tools/
 │   └── telemetry_listener.cpp# ground-station receiver
 ├── tests/                    # CTest suites, /proc fixtures, temp-dir helper
-├── scripts/smoke_test.sh     # end-to-end loopback test used by CI and coverage
-├── systemd/                  # hardened service unit
+├── config/                   # commented example configuration file
+├── scripts/
+│   ├── smoke_test.sh         # end-to-end loopback test used by CI and coverage
+│   └── systemd_test.sh       # runs the installed service, used by CI
+├── systemd/                  # hardened service unit, configuration-file drop-in
 ├── docs/                     # demo GIF + recording script, GitHub Pages landing page
 ├── .github/
 │   ├── workflows/            # ci.yml, codeql.yml, release.yml
@@ -363,7 +414,7 @@ clang-tidy -p build-tidy --quiet src/*.cpp tools/*.cpp
 - [x] Static analysis, coverage, CodeQL, API docs and tagged releases
 - [ ] Per-core CPU and thermal zones (`/sys/class/thermal`)
 - [ ] Optional IPv6 / multicast downlink
-- [ ] Configuration file in addition to CLI flags
+- [x] Configuration file in addition to CLI flags
 - [ ] Listener CSV export and simple plotting script
 - [ ] Packaging (`.deb`) and cross-compilation toolchain file for ARM
 
