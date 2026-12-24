@@ -44,6 +44,7 @@ endif()
 
 # ---- Core library shared by daemon, listener and tests ----------------------
 add_library(etd_core STATIC
+    src/options.cpp
     src/telemetry_data.cpp
     src/collector.cpp
     src/udp_sender.cpp
@@ -61,7 +62,7 @@ target_link_libraries(telemetry_listener PRIVATE etd_core)
 # ---- Tests ------------------------------------------------------------------
 if(ETD_BUILD_TESTS)
     enable_testing()
-    foreach(t parsers wire_format bounded_queue rolling_logger udp_sender collector)
+    foreach(t options parsers wire_format bounded_queue rolling_logger udp_sender collector)
         add_executable(test_${t} tests/test_${t}.cpp)
         target_link_libraries(test_${t} PRIVATE etd_core)
         add_test(NAME ${t} COMMAND test_${t})

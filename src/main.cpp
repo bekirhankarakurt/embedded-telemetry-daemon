@@ -3,6 +3,7 @@
  * @brief embedded-telemetry-daemon entry point: CLI parsing, wiring and graceful shutdown.
  */
 #include "collector.hpp"
+#include "options.hpp"
 #include "rolling_logger.hpp"
 #include "telemetry_data.hpp"
 #include "udp_sender.hpp"
@@ -16,18 +17,14 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
-#include <charconv>
 #include <chrono>
 #include <cinttypes>
-#include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <system_error>
 
 namespace {
@@ -43,23 +40,6 @@ enum class ExitCode : std::uint8_t {
 [[nodiscard]] int to_int(ExitCode c) noexcept {
     return static_cast<int>(c);
 }
-
-enum class WireFormat : std::uint8_t { Json, Binary };
-
-struct Options {
-    double rate_hz{1.0};
-    std::string dest{"127.0.0.1"};
-    std::uint16_t port{5000};
-    bool broadcast{false};
-    WireFormat format{WireFormat::Binary};
-    std::string log_file{"telemetry.jsonl"};
-    std::size_t log_max_kb{1024};
-    unsigned log_backups{3};
-    bool no_log{false};
-    bool no_udp{false};
-    double duration_s{0.0};
-    bool verbose{false};
-};
 
 // ---- Signal handling (async-signal-safe: lock-free atomic + write(2) only) ----
 
@@ -135,32 +115,9 @@ void print_usage(std::FILE* out) {
                  "Exit codes: 0 ok, 64 usage error, 70 internal error, 71 OS resource error.\n");
 }
 
-template <typename T>
-[[nodiscard]] bool parse_int(std::string_view s, T& out) noexcept {
-    if (s.empty()) {
-        return false;
-    }
-    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
-    return ec == std::errc{} && ptr == s.data() + s.size();
-}
-
-[[nodiscard]] bool parse_double(const std::string& s, double& out) noexcept {
-    if (s.empty()) {
-        return false;
-    }
-    char* end = nullptr;
-    errno = 0;
-    const double v = std::strtod(s.c_str(), &end);
-    if (errno != 0 || end != s.c_str() + s.size() || !std::isfinite(v)) {
-        return false;
-    }
-    out = v;
-    return true;
-}
-
 /// Result of parsing: options, or an exit code for --help/--version/errors.
 struct ParseOutcome {
-    std::optional<Options> opts;
+    std::optional<etd::Options> opts;
     ExitCode exit{ExitCode::Ok};
 };
 
@@ -170,8 +127,7 @@ struct ParseOutcome {
 }
 
 [[nodiscard]] ParseOutcome parse_args(int argc, char** argv) {
-    Options o;
-    bool dest_given = false;
+    etd::Options o;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         std::optional<std::string> inline_value;
@@ -188,13 +144,6 @@ struct ParseOutcome {
             }
             return std::nullopt;
         };
-        auto flag = [&](bool& target) -> bool {
-            if (inline_value) {
-                return false;
-            }
-            target = true;
-            return true;
-        };
 
         if (arg == "--help" || arg == "-h") {
             print_usage(stdout);
@@ -205,83 +154,25 @@ struct ParseOutcome {
                         static_cast<unsigned>(etd::wire::kVersion));
             return {std::nullopt, ExitCode::Ok};
         }
-        if (arg == "--broadcast" || arg == "--no-log" || arg == "--no-udp" || arg == "--verbose") {
-            bool* target = &o.verbose;
-            if (arg == "--broadcast") {
-                target = &o.broadcast;
-            } else if (arg == "--no-log") {
-                target = &o.no_log;
-            } else if (arg == "--no-udp") {
-                target = &o.no_udp;
-            }
-            if (!flag(*target)) {
-                return usage_error(arg + " does not take a value");
-            }
-            continue;
-        }
-
-        const bool takes_value = arg == "--rate-hz" || arg == "--dest" || arg == "--port" || arg == "--format" ||
-                                 arg == "--log-file" || arg == "--log-max-kb" || arg == "--log-backups" ||
-                                 arg == "--duration";
-        if (!takes_value) {
+        const std::string name = arg.rfind("--", 0) == 0 ? arg.substr(2) : std::string();
+        const etd::OptionKind kind = etd::option_kind(name);
+        if (kind == etd::OptionKind::Unknown) {
             return usage_error("unknown option '" + arg + "'");
         }
-        const auto v = value();
+        if (kind == etd::OptionKind::Flag && inline_value) {
+            return usage_error(arg + " does not take a value");
+        }
+        const auto v = kind == etd::OptionKind::Flag ? std::optional<std::string>("true") : value();
         if (!v) {
             return usage_error(arg + " requires a value");
         }
-        if (arg == "--rate-hz") {
-            if (!parse_double(*v, o.rate_hz) || !(o.rate_hz > 0.0) || o.rate_hz > 1000.0) {
-                return usage_error("--rate-hz must be a number in (0, 1000]");
-            }
-        } else if (arg == "--dest") {
-            o.dest = *v;
-            dest_given = true;
-        } else if (arg == "--port") {
-            unsigned long port = 0;
-            if (!parse_int(*v, port) || port == 0 || port > 65535) {
-                return usage_error("--port must be an integer in 1..65535");
-            }
-            o.port = static_cast<std::uint16_t>(port);
-        } else if (arg == "--format") {
-            if (*v == "json") {
-                o.format = WireFormat::Json;
-            } else if (*v == "binary") {
-                o.format = WireFormat::Binary;
-            } else {
-                return usage_error("--format must be 'json' or 'binary'");
-            }
-        } else if (arg == "--log-file") {
-            if (v->empty()) {
-                return usage_error("--log-file must not be empty");
-            }
-            o.log_file = *v;
-        } else if (arg == "--log-max-kb") {
-            if (!parse_int(*v, o.log_max_kb) || o.log_max_kb == 0 || o.log_max_kb > std::size_t{4} * 1024 * 1024) {
-                return usage_error("--log-max-kb must be an integer in 1..4194304");
-            }
-        } else if (arg == "--log-backups") {
-            if (!parse_int(*v, o.log_backups) || o.log_backups > 100) {
-                return usage_error("--log-backups must be an integer in 0..100");
-            }
-        } else if (arg == "--duration") {
-            if (!parse_double(*v, o.duration_s) || o.duration_s < 0.0) {
-                return usage_error("--duration must be a non-negative number of seconds");
-            }
+        if (const auto err = etd::set_option(o, name, *v, arg)) {
+            return usage_error(*err);
         }
     }
 
-    if (o.no_log && o.no_udp) {
-        return usage_error("--no-log and --no-udp together leave nothing to do");
-    }
-    if (o.broadcast && !dest_given) {
-        o.dest = "255.255.255.255";
-    }
-    if (!o.no_udp) {
-        const etd::UdpConfig ucfg{o.dest, o.port, o.broadcast};
-        if (auto err = etd::validate_udp_config(ucfg)) {
-            return usage_error(*err);
-        }
+    if (const auto err = etd::finalize_options(o)) {
+        return usage_error(*err);
     }
     return {o, ExitCode::Ok};
 }
@@ -341,7 +232,7 @@ void print_status(const char* prefix, const Status& st, const etd::UdpSender* ud
     std::fputc('\n', stderr);
 }
 
-int run(const Options& o) {
+int run(const etd::Options& o) {
     UniqueFd wake = install_signal_handlers();
 
     std::unique_ptr<etd::UdpSender> udp;
@@ -358,7 +249,7 @@ int run(const Options& o) {
     }
 
     Status status;
-    const WireFormat fmt = o.format;
+    const etd::WireFormat fmt = o.format;
     etd::UdpSender* const udp_ptr = udp.get();
     etd::RollingLogger* const log_ptr = logger.get();
 
@@ -369,7 +260,7 @@ int run(const Options& o) {
         status.last_cpu.store(s.cpu_percent);
         if (udp_ptr != nullptr) {
             etd::SendResult r{};
-            if (fmt == WireFormat::Binary) {
+            if (fmt == etd::WireFormat::Binary) {
                 const etd::Packet pkt = etd::encode_binary(s);
                 r = udp_ptr->send(pkt.data(), pkt.size());
             } else {
@@ -397,11 +288,10 @@ int run(const Options& o) {
     collector.start();
     set_shutdown_signals_blocked(false);
 
-    std::fprintf(
-        stderr, "embedded-telemetry-daemon %s: %.3g Hz, udp=%s, log=%s\n", ETD_VERSION, o.rate_hz,
-        udp ? (o.dest + ":" + std::to_string(o.port) + (fmt == WireFormat::Binary ? " (binary)" : " (json)")).c_str()
-            : "off",
-        logger ? o.log_file.c_str() : "off");
+    const char* const fmt_name = fmt == etd::WireFormat::Binary ? " (binary)" : " (json)";
+    std::fprintf(stderr, "embedded-telemetry-daemon %s: %.3g Hz, udp=%s, log=%s\n", ETD_VERSION, o.rate_hz,
+                 udp ? (o.dest + ":" + std::to_string(o.port) + fmt_name).c_str() : "off",
+                 logger ? o.log_file.c_str() : "off");
 
     using clock = std::chrono::steady_clock;
     const auto started = clock::now();
