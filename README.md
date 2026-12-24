@@ -112,7 +112,7 @@ sudo xargs rm -v < build/install_manifest.txt
 
 | Option                | Default           | Description                                                     |
 |-----------------------|-------------------|-----------------------------------------------------------------|
-| `--config <path>`     | –                 | Read settings from a [configuration file](#configuration-file)  |
+| `--config <path>`     | –                 | Read settings from a file, see "Configuration file" below         |
 | `--rate-hz <hz>`      | `1`               | Sampling rate, `0.000001`–`1000`                                |
 | `--dest <ipv4>`       | `127.0.0.1`       | UDP destination (dotted quad)                                   |
 | `--port <port>`       | `5000`            | UDP destination port, 1–65535                                   |
