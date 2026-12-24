@@ -77,4 +77,7 @@ endif()
 # ---- Install ----------------------------------------------------------------
 install(TARGETS embedded-telemetry-daemon telemetry_listener RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES systemd/embedded-telemetry-daemon.service DESTINATION lib/systemd/system)
-install(FILES config/embedded-telemetry-daemon.conf DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES
+    config/embedded-telemetry-daemon.conf
+    systemd/embedded-telemetry-daemon.service.d/config-file.conf
+    DESTINATION ${CMAKE_INSTALL_DOCDIR})
