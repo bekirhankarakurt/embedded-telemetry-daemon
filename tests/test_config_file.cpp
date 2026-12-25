@@ -83,7 +83,8 @@ void test_load() {
     etd::Options o;
 
     CHECK(etd::load_config_file(path, o) == "cannot open config file '" + path + "': No such file or directory");
-    CHECK(etd::load_config_file(dir.path().string(), o).has_value());  // a directory
+    CHECK(etd::load_config_file(dir.path().string(), o) ==
+          "config file '" + dir.path().string() + "' is not a regular file");  // a directory
 
     std::ofstream(path) << "port = 6001\n";
     CHECK(!etd::load_config_file(path, o));

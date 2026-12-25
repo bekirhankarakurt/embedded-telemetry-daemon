@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <ios>
 #include <map>
@@ -73,6 +74,13 @@ std::optional<std::string> parse_config(std::string_view text, const std::string
 }
 
 std::optional<std::string> load_config_file(const std::string& path, Options& opts) {
+    // The path comes from the operator's own command line, so any file the process can read is allowed,
+    // but only a regular file: a FIFO, device or directory would block or make no sense as a config.
+    std::error_code ec;
+    const auto status = std::filesystem::status(path, ec);
+    if (!ec && std::filesystem::exists(status) && !std::filesystem::is_regular_file(status)) {
+        return "config file '" + path + "' is not a regular file";
+    }
     errno = 0;
     std::ifstream in(path, std::ios::binary);
     if (!in) {
